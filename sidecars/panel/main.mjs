@@ -416,23 +416,159 @@ export async function bootNativeSidecarRuntime(options = {}) {
   }
 
   /**
-   * 聚合侧栏面板快照（上下文、额度、账号、设置、挂载状态与迁移状态）
+   * 从 /token-history 提炼极简统计摘要、单会话明细与项目级聚合（避免向前端传输冗余原始日志）
+   */
+  function buildUsageAnalytics(historyData) {
+    if (!historyData || typeof historyData !== 'object') {
+      return { summary: null, sessions: [], projects: [] };
+    }
+    const thinkingBySession = new Map();
+    const seenCalls = new Set();
+    const collectThinking = (records) => {
+      if (!Array.isArray(records)) return;
+      for (const r of records) {
+        if (!r || typeof r !== 'object') continue;
+        const cid = String(r.cascadeId || '').trim();
+        const callId = String(r.callId || '').trim();
+        if (!cid) continue;
+        if (callId) {
+          if (seenCalls.has(callId)) continue;
+          seenCalls.add(callId);
+        }
+        const th = Number(r.thinkingTokens || 0);
+        if (th > 0) thinkingBySession.set(cid, (thinkingBySession.get(cid) || 0) + th);
+      }
+    };
+    collectThinking(historyData.recentRequestLogs);
+    collectThinking(historyData.speedRecords);
+
+    const rawArchives = Array.isArray(historyData.crossSessionInsights?.sessionArchives)
+      ? historyData.crossSessionInsights.sessionArchives
+      : [];
+
+    const sessions = rawArchives
+      .filter((s) => s && typeof s === 'object' && s.cascadeId)
+      .map((s) => {
+        const id = String(s.cascadeId);
+        const inputTokens = Math.max(0, Number(s.inputTokens || 0));
+        const outputTokens = Math.max(0, Number(s.outputTokens || 0));
+        const cacheReadTokens = Math.max(0, Number(s.cacheReadTokens || 0));
+        const thinkingTokens = Math.max(0, Number(s.thinkingTokens || thinkingBySession.get(id) || 0));
+        const totalTokens = Math.max(0, Number(s.totalTokens || (inputTokens + outputTokens + cacheReadTokens)));
+        const inputDenom = inputTokens + cacheReadTokens;
+        const cacheHitPct = inputDenom > 0 ? Math.round((cacheReadTokens / inputDenom) * 1000) / 10 : 0;
+        const projectName = String(s.project || s.workspaceTag || '').trim() || '未归类';
+        return {
+          id,
+          title: String(s.title || s.firstUserMessage || id).trim(),
+          project: projectName,
+          modelLabel: String(s.modelLabel || '--'),
+          date: String(s.date || ''),
+          updatedAt: Number(s.updatedAt || 0),
+          source: String(s.source || 'desktop'),
+          turnCount: Number(s.turnCount || 0),
+          callCount: Number(s.callCount || 0),
+          inputTokens,
+          outputTokens,
+          thinkingTokens,
+          cacheReadTokens,
+          totalTokens,
+          cacheHitPct,
+          costUSD: Number(s.costUSD || 0)
+        };
+      })
+      .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.totalTokens - a.totalTokens));
+
+    const projectMap = new Map();
+    for (const s of sessions) {
+      let p = projectMap.get(s.project);
+      if (!p) {
+        p = {
+          name: s.project,
+          sessionCount: 0,
+          callCount: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 0,
+          costUSD: 0,
+          lastActiveAt: 0
+        };
+        projectMap.set(s.project, p);
+      }
+      p.sessionCount += 1;
+      p.callCount += s.callCount;
+      p.inputTokens += s.inputTokens;
+      p.outputTokens += s.outputTokens;
+      p.thinkingTokens += s.thinkingTokens;
+      p.cacheReadTokens += s.cacheReadTokens;
+      p.totalTokens += s.totalTokens;
+      p.costUSD += s.costUSD;
+      if (s.updatedAt > p.lastActiveAt) p.lastActiveAt = s.updatedAt;
+    }
+
+    const projects = Array.from(projectMap.values())
+      .map((p) => {
+        const denom = p.inputTokens + p.cacheReadTokens;
+        return {
+          ...p,
+          costUSD: Math.round(p.costUSD * 10000) / 10000,
+          cacheHitPct: denom > 0 ? Math.round((p.cacheReadTokens / denom) * 1000) / 10 : 0
+        };
+      })
+      .sort((a, b) => (b.totalTokens - a.totalTokens) || (b.sessionCount - a.sessionCount));
+
+    const sum = historyData.summary || {};
+    const totalInputTokens = Number(sum.totalInputTokens || 0);
+    const totalCacheTokens = Number(sum.totalCacheTokens || 0);
+    const totalOutputTokens = Number(sum.totalOutputTokens || 0);
+    const summedThinking = sessions.reduce((acc, s) => acc + s.thinkingTokens, 0);
+    const totalThinkingTokens = Number(historyData.costEstimate?.byCategory?.thinkingTokens || summedThinking || 0);
+    const inputPlusCache = totalInputTokens + totalCacheTokens;
+    const cacheReadPct = Number.isFinite(Number(sum.cacheReadStats?.cacheReadPct))
+      ? Number(sum.cacheReadStats.cacheReadPct)
+      : (inputPlusCache > 0 ? Math.round((totalCacheTokens / inputPlusCache) * 1000) / 10 : 0);
+
+    return {
+      summary: {
+        grandTotalTokens: Number(sum.grandTotalTokens || 0),
+        todayTokens: Number(sum.todayTokens || 0),
+        monthTokens: Number(sum.monthTokens || 0),
+        totalInputTokens,
+        totalOutputTokens,
+        totalThinkingTokens,
+        totalCacheTokens,
+        cacheReadPct,
+        totalConversations: Number(sum.totalConversations || sessions.length),
+        totalSteps: Number(sum.totalSteps || 0),
+        totalCostUSD: Number(historyData.costEstimate?.pricedCostUSD ?? sum.costEstimate?.pricedCostUSD ?? 0),
+        monthCostUSD: Number(historyData.costEstimateCurrentMonth?.pricedCostUSD ?? sum.costEstimateCurrentMonth?.pricedCostUSD ?? 0)
+      },
+      sessions,
+      projects
+    };
+  }
+
+  /**
+   * 聚合侧栏面板快照（上下文、额度、单会话/项目级 Token 统计与挂载状态）
    */
   async function buildSidecarSnapshot(reqData = {}) {
-    const convId = await resolveActiveConversationId(reqData?.conversationId);
-    const [scanRes, quotaRes, accountsRes, settingsRes, modulesRes, cloudCodeRes, migrationRes] = await Promise.all([
-      convId
-        ? embeddedHost.invokeLocal('/scan', { id: convId, force: reqData?.force === true }).catch(e => ({ ok: false, error: e.message }))
+    const requestedSessionId = String(reqData?.selectedSessionId || '').trim();
+    const activeConvId = await resolveActiveConversationId(reqData?.conversationId);
+    const targetScanId = requestedSessionId || activeConvId;
+    const [scanRes, quotaRes, historyRes, settingsRes] = await Promise.all([
+      targetScanId
+        ? embeddedHost.invokeLocal('/scan', { id: targetScanId, force: reqData?.force === true }).catch(e => ({ ok: false, error: e.message }))
         : Promise.resolve({ ok: false, waitingForConversation: true }),
       embeddedHost.invokeLocal('/quota', { force: reqData?.force === true }).catch(e => ({ ok: false, error: e.message })),
-      embeddedHost.invokeLocal('/accounts-overview', {}).catch(e => ({ ok: false, error: e.message })),
-      embeddedHost.invokeLocal('/get-settings', {}).catch(e => ({ ok: false, error: e.message })),
-      embeddedHost.invokeLocal('/modules-status', {}).catch(e => ({ ok: false, error: e.message })),
-      embeddedHost.invokeLocal('/cloudcode-context-status', {}).catch(e => ({ ok: false, error: e.message })),
-      embeddedHost.invokeLocal('/native-migration-status', {}).catch(e => ({ ok: false, error: e.message }))
+      embeddedHost.invokeLocal('/token-history', { force: reqData?.force === true }).catch(e => ({ ok: false, error: e.message })),
+      embeddedHost.invokeLocal('/get-settings', {}).catch(e => ({ ok: false, error: e.message }))
     ]);
     const settingsData = settingsRes?.data || settingsRes || null;
     const langBundle = resolveSidecarLanguageBundle(settingsData);
+    const historyData = historyRes?.data || historyRes || null;
+    const usageAnalytics = buildUsageAnalytics(historyData);
     return {
       ok: true,
       version: PROJECT_VERSION,
@@ -440,15 +576,12 @@ export async function bootNativeSidecarRuntime(options = {}) {
       panelLanguage: langBundle.panelLanguage,
       isRtl: langBundle.isRtl,
       i18n: langBundle.i18n,
-      conversationId: convId || scanRes?.data?.conversation || scanRes?.data?.id || '',
+      conversationId: activeConvId || scanRes?.data?.conversation || scanRes?.data?.id || '',
+      selectedSessionId: targetScanId || '',
       scan: scanRes?.data || scanRes || null,
       quota: quotaRes?.data || quotaRes || null,
-      accounts: accountsRes || null,
+      usageAnalytics,
       settings: settingsData,
-      modules: modulesRes || null,
-      cloudCodeContext: cloudCodeRes || null,
-      migration: migrationRes || null,
-      launcher: inspectLauncherStatus(),
       nativeBridgeState: getNativeBridgeState()
     };
   }

@@ -2,71 +2,42 @@
   'use strict';
 
   const els = {
-    subtitle: document.getElementById('ag-sc-subtitle'),
-    modePill: document.getElementById('ag-sc-mode-pill'),
+    versionTag: document.getElementById('ag-sc-version-tag'),
     refreshBtn: document.getElementById('ag-sc-refresh-btn'),
-    banner: document.getElementById('ag-sc-banner'),
-    migrationBanner: document.getElementById('ag-sc-migration-banner'),
-    ctxModel: document.getElementById('ag-sc-ctx-model'),
+    toast: document.getElementById('ag-sc-toast'),
+    kpiToday: document.getElementById('ag-sc-kpi-today'),
+    kpiTotal: document.getElementById('ag-sc-kpi-total'),
+    kpiCache: document.getElementById('ag-sc-kpi-cache'),
+    kpiCost: document.getElementById('ag-sc-kpi-cost'),
+    sessionProject: document.getElementById('ag-sc-session-project'),
+    backActiveBtn: document.getElementById('ag-sc-back-active-btn'),
+    sessionTitle: document.getElementById('ag-sc-session-title'),
+    sessionSub: document.getElementById('ag-sc-session-sub'),
     ctxPct: document.getElementById('ag-sc-ctx-pct'),
     ctxRatio: document.getElementById('ag-sc-ctx-ratio'),
     ctxBar: document.getElementById('ag-sc-ctx-bar'),
     ctxLegend: document.getElementById('ag-sc-ctx-legend'),
+    sessInput: document.getElementById('ag-sc-sess-input'),
+    sessOutput: document.getElementById('ag-sc-sess-output'),
+    sessThinking: document.getElementById('ag-sc-sess-thinking'),
+    sessCache: document.getElementById('ag-sc-sess-cache'),
+    sessCost: document.getElementById('ag-sc-sess-cost'),
     planTag: document.getElementById('ag-sc-plan-tag'),
     quotaRows: document.getElementById('ag-sc-quota-rows'),
-    accCount: document.getElementById('ag-sc-acc-count'),
-    accList: document.getElementById('ag-sc-acc-list'),
-    versionTag: document.getElementById('ag-sc-version-tag'),
-    dualDesc: document.getElementById('ag-sc-dual-desc'),
-    toggleDualBtn: document.getElementById('ag-sc-toggle-dual'),
-    proxyDesc: document.getElementById('ag-sc-proxy-desc'),
-    toggleProxyBtn: document.getElementById('ag-sc-toggle-proxy'),
-    proxyUrlInput: document.getElementById('ag-sc-proxy-url'),
-    saveProxyBtn: document.getElementById('ag-sc-save-proxy'),
-    ccDesc: document.getElementById('ag-sc-cc-desc'),
-    toggleCcBtn: document.getElementById('ag-sc-toggle-cc'),
-    ccLimitInput: document.getElementById('ag-sc-cc-limit'),
-    saveCcBtn: document.getElementById('ag-sc-save-cc'),
-    syncShortcutBtn: document.getElementById('ag-sc-sync-shortcut'),
-    relaunchBtn: document.getElementById('ag-sc-relaunch-btn'),
-    toast: document.getElementById('ag-sc-toast')
+    projCount: document.getElementById('ag-sc-proj-count'),
+    clearProjBtn: document.getElementById('ag-sc-clear-proj-btn'),
+    projTbody: document.getElementById('ag-sc-proj-tbody'),
+    historyCount: document.getElementById('ag-sc-history-count'),
+    activeFilterTag: document.getElementById('ag-sc-active-filter-tag'),
+    searchInput: document.getElementById('ag-sc-search-input'),
+    historyTbody: document.getElementById('ag-sc-history-tbody')
   };
 
   let latestSnapshot = null;
+  let selectedSessionId = '';
+  let selectedProject = '';
+  let searchQuery = '';
   let toastTimer = null;
-  let activeI18n = {};
-  let activeLang = 'zh-CN';
-
-  function st(key, vars = null, fallback = '') {
-    let text = Object.prototype.hasOwnProperty.call(activeI18n, key) ? activeI18n[key] : (fallback || key);
-    if (vars && typeof vars === 'object') {
-      text = String(text).replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ''));
-    }
-    return String(text);
-  }
-
-  function applyStaticSidecarI18n(snap) {
-    if (snap && snap.i18n && typeof snap.i18n === 'object') {
-      activeI18n = snap.i18n;
-    }
-    if (snap && snap.panelLanguage) {
-      activeLang = String(snap.panelLanguage);
-      document.documentElement.lang = activeLang;
-      document.documentElement.dir = snap.isRtl ? 'rtl' : 'ltr';
-    }
-    for (const node of document.querySelectorAll('[data-i18n]')) {
-      const k = node.getAttribute('data-i18n');
-      if (k && Object.prototype.hasOwnProperty.call(activeI18n, k)) node.textContent = st(k);
-    }
-    for (const node of document.querySelectorAll('[data-i18n-title]')) {
-      const k = node.getAttribute('data-i18n-title');
-      if (k && Object.prototype.hasOwnProperty.call(activeI18n, k)) node.setAttribute('title', st(k));
-    }
-    for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
-      const k = node.getAttribute('data-i18n-placeholder');
-      if (k && Object.prototype.hasOwnProperty.call(activeI18n, k)) node.setAttribute('placeholder', st(k));
-    }
-  }
 
   function getSidecarToken() {
     try {
@@ -109,22 +80,7 @@
     if (!res.ok) {
       return { ok: false, error: (data && data.error) || `HTTP ${res.status}` };
     }
-    return data || { ok: false, error: st('common.emptyResponse', null, 'Empty response') };
-  }
-
-  function bindActionButton(btn, fn) {
-    if (!btn) return;
-    btn.onclick = async () => {
-      if (btn.disabled) return;
-      btn.disabled = true;
-      try {
-        await fn();
-      } catch (err) {
-        showToast(st('sidecar.opFailed', { err: err?.message || err }, `Error: ${err?.message || err}`));
-      } finally {
-        btn.disabled = false;
-      }
-    };
+    return data || { ok: false, error: 'Empty response' };
   }
 
   function showToast(msg) {
@@ -133,23 +89,8 @@
     els.toast.hidden = !msg;
     if (toastTimer) clearTimeout(toastTimer);
     if (msg) {
-      toastTimer = setTimeout(() => { els.toast.hidden = true; }, 4500);
+      toastTimer = setTimeout(() => { els.toast.hidden = true; }, 4000);
     }
-  }
-
-  function fmtNum(n) {
-    const num = Number(n || 0);
-    if (!Number.isFinite(num)) return '--';
-    if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
-    if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-    return String(Math.round(num));
-  }
-
-  function maskEmail(email) {
-    const s = String(email || '');
-    const at = s.indexOf('@');
-    if (at <= 2) return s || st('sidecar.notSignedIn', null, 'Not signed in');
-    return `${s.slice(0, 2)}***${s.slice(at)}`;
   }
 
   function clearChildren(node) {
@@ -157,12 +98,82 @@
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  function renderContext(scan) {
+  function fmtNum(n) {
+    const num = Number(n || 0);
+    if (!Number.isFinite(num)) return '--';
+    if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+    if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+    if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
+    return String(Math.round(num));
+  }
+
+  function fmtUsd(v) {
+    const num = Number(v || 0);
+    if (!Number.isFinite(num)) return '--';
+    if (num === 0) return '$0.00';
+    if (num < 0.01) return '<$0.01';
+    return `$${num.toFixed(2)}`;
+  }
+
+  function fmtTimeShort(ts, fallbackDate) {
+    const n = Number(ts || 0);
+    if (n > 0) {
+      const d = new Date(n);
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mi = String(d.getMinutes()).padStart(2, '0');
+      return `${mm}-${dd} ${hh}:${mi}`;
+    }
+    return fallbackDate || '--';
+  }
+
+  function renderKpis(summary) {
+    if (!summary) return;
+    els.kpiToday.textContent = fmtNum(summary.todayTokens);
+    els.kpiTotal.textContent = fmtNum(summary.grandTotalTokens);
+    els.kpiCache.textContent = `${Number(summary.cacheReadPct || 0).toFixed(1)}%`;
+    els.kpiCost.textContent = fmtUsd(summary.totalCostUSD);
+  }
+
+  function renderSessionDetail(snap) {
+    const analytics = snap?.usageAnalytics || {};
+    const sessions = Array.isArray(analytics.sessions) ? analytics.sessions : [];
+    const activeId = snap?.conversationId || '';
+    const targetId = selectedSessionId || activeId || (sessions[0]?.id || '');
+    const sessionRec = sessions.find((s) => s.id === targetId) || sessions[0] || null;
+
+    els.backActiveBtn.hidden = !(selectedSessionId && activeId && selectedSessionId !== activeId);
+
+    const scan = snap?.scan || {};
     const latest = scan?.latest || scan || {};
+
+    if (sessionRec) {
+      els.sessionTitle.textContent = sessionRec.title || sessionRec.id;
+      els.sessionTitle.title = sessionRec.title || sessionRec.id;
+      els.sessionProject.textContent = sessionRec.project || '未归类';
+      els.sessionProject.hidden = false;
+      const modelTxt = latest?.modelLabel || sessionRec.modelLabel || '--';
+      els.sessionSub.textContent = `${modelTxt} · ${sessionRec.turnCount || 0} 轮 / ${sessionRec.callCount || 0} 次调用 · ${fmtTimeShort(sessionRec.updatedAt, sessionRec.date)}`;
+      els.sessInput.textContent = fmtNum(sessionRec.inputTokens);
+      els.sessOutput.textContent = fmtNum(sessionRec.outputTokens);
+      els.sessThinking.textContent = sessionRec.thinkingTokens > 0 ? fmtNum(sessionRec.thinkingTokens) : '含于输出';
+      els.sessCache.textContent = `${fmtNum(sessionRec.cacheReadTokens)} (${sessionRec.cacheHitPct.toFixed(1)}%)`;
+      els.sessCost.textContent = fmtUsd(sessionRec.costUSD);
+    } else {
+      els.sessionTitle.textContent = latest?.modelLabel || '等待活跃会话…';
+      els.sessionProject.hidden = true;
+      els.sessionSub.textContent = '--';
+      els.sessInput.textContent = '--';
+      els.sessOutput.textContent = '--';
+      els.sessThinking.textContent = '--';
+      els.sessCache.textContent = '--';
+      els.sessCost.textContent = '--';
+    }
+
     const used = Number(latest?.inp ?? latest?.contextTokens ?? latest?.usedTokens ?? latest?.totalTokens ?? 0);
     const limit = Number(latest?.cap ?? latest?.contextLimit ?? latest?.maxTokens ?? latest?.windowLimit ?? 0);
     const pct = limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
-    els.ctxModel.textContent = latest?.modelLabel || latest?.model || st('sidecar.waitingSession', null, 'Waiting for active session');
     els.ctxPct.textContent = limit > 0 ? `${pct.toFixed(1)}%` : '--%';
     els.ctxRatio.textContent = limit > 0 ? `${fmtNum(used)} / ${fmtNum(limit)}` : '-- / --';
 
@@ -173,17 +184,17 @@
     const rawSegs = [];
     if (sessionTotal && typeof sessionTotal === 'object') {
       const msgVal = Number(sessionTotal.user || 0) + Number(sessionTotal.assistant || 0);
-      const sysToolVal = Number(sessionTotal.tools || sessionTotal.toolOutput || 0);
+      const toolVal = Number(sessionTotal.tools || sessionTotal.toolOutput || 0);
       const mcpVal = Number(sessionTotal.mcp || 0);
-      const sysPromptVal = Number(sessionTotal.system || sessionTotal.systemPrompt || 0);
-      if (msgVal > 0) rawSegs.push({ label: st('sidecar.segMessages', null, 'Messages'), val: msgVal, color: '#3b82f6' });
-      if (sysToolVal > 0) rawSegs.push({ label: st('sidecar.segTools', null, 'Tools'), val: sysToolVal, color: '#f97316' });
+      const sysVal = Number(sessionTotal.system || sessionTotal.systemPrompt || 0);
+      if (msgVal > 0) rawSegs.push({ label: '对话', val: msgVal, color: '#3b82f6' });
+      if (toolVal > 0) rawSegs.push({ label: '工具', val: toolVal, color: '#f97316' });
       if (mcpVal > 0) rawSegs.push({ label: 'MCP', val: mcpVal, color: '#14b8a6' });
-      if (sysPromptVal > 0) rawSegs.push({ label: st('sidecar.segSystem', null, 'System prompt'), val: sysPromptVal, color: '#eab308' });
+      if (sysVal > 0) rawSegs.push({ label: '系统', val: sysVal, color: '#eab308' });
     }
     const segments = rawSegs.length > 0
       ? rawSegs
-      : (used > 0 ? [{ label: st('sidecar.segUsed', null, 'Used'), val: used, color: '#3b82f6' }] : []);
+      : (used > 0 ? [{ label: '已用', val: used, color: '#3b82f6' }] : []);
     const segSum = segments.reduce((acc, s) => acc + s.val, 0);
     const denom = limit > 0 ? Math.max(limit, segSum) : Math.max(1, segSum);
     for (const seg of segments) {
@@ -207,7 +218,7 @@
   function renderQuota(quota) {
     clearChildren(els.quotaRows);
     const view = quota?.snapshot || quota || {};
-    const planLabel = view?.planTierName || quota?.planTierSummary?.label || quota?.planName || quota?.planStatus?.tier || st('sidecar.unknownPlan', null, 'Unknown plan');
+    const planLabel = view?.planTierName || quota?.planTierSummary?.label || quota?.planName || quota?.planStatus?.tier || '--';
     els.planTag.textContent = String(planLabel);
     const pools = Array.isArray(view?.pools) && view.pools.length
       ? view.pools
@@ -216,7 +227,7 @@
     const flatRows = [];
     for (const pool of pools) {
       if (!pool) continue;
-      const poolTitle = pool.title || pool.label || pool.key || st('sidecar.quotaPool', null, 'Quota pool');
+      const poolTitle = pool.title || pool.label || pool.key || '配额池';
       if (Array.isArray(pool.buckets) && pool.buckets.length > 0) {
         for (const b of pool.buckets) {
           if (!b) continue;
@@ -241,10 +252,11 @@
     if (flatRows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'ag-sc-muted';
-      empty.textContent = quota?.error ? String(quota.error) : st('sidecar.waitingQuota', null, 'Waiting for quota snapshot');
+      empty.textContent = quota?.error ? String(quota.error) : '等待配额快照…';
       els.quotaRows.appendChild(empty);
       return;
     }
+
     for (const item of flatRows.slice(0, 6)) {
       const row = document.createElement('div');
       row.className = 'ag-sc-quota-item';
@@ -253,10 +265,11 @@
       const left = document.createElement('span');
       left.textContent = item.label;
       const right = document.createElement('span');
-      right.className = 'ag-sc-mono';
+      right.className = 'ag-sc-mono ag-sc-muted';
       right.textContent = `${item.pct !== null ? `${item.pct.toFixed(0)}%` : '--'}${item.resetText ? ` · ${item.resetText}` : ''}`;
       head.appendChild(left);
       head.appendChild(right);
+
       const bar = document.createElement('div');
       bar.className = 'ag-sc-bar';
       const seg = document.createElement('div');
@@ -265,228 +278,216 @@
       seg.style.width = `${item.pct ?? 0}%`;
       seg.style.background = color;
       bar.appendChild(seg);
+
       row.appendChild(head);
       row.appendChild(bar);
       els.quotaRows.appendChild(row);
     }
   }
 
-  function renderAccounts(accountsRes) {
-    clearChildren(els.accList);
-    const list = Array.isArray(accountsRes?.accounts)
-      ? accountsRes.accounts
-      : (Array.isArray(accountsRes?.data?.accounts) ? accountsRes.data.accounts : []);
-    const activeEmail = accountsRes?.activeAccountEmail || accountsRes?.data?.activeAccountEmail || '';
-    els.accCount.textContent = st('sidecar.accCount', { n: list.length }, `${list.length}`);
+  function renderProjects(projects) {
+    clearChildren(els.projTbody);
+    const list = Array.isArray(projects) ? projects : [];
+    els.projCount.textContent = `${list.length} 个项目`;
+    els.clearProjBtn.hidden = !selectedProject;
+
     if (list.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'ag-sc-muted';
-      empty.textContent = st('sidecar.noAccounts', null, 'No registered accounts detected');
-      els.accList.appendChild(empty);
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'ag-sc-muted';
+      td.textContent = '暂无项目统计数据';
+      tr.appendChild(td);
+      els.projTbody.appendChild(tr);
       return;
     }
-    for (const acc of list.slice(0, 8)) {
-      const email = acc.email || '';
-      const isActive = Boolean(activeEmail && email.toLowerCase() === activeEmail.toLowerCase());
-      const item = document.createElement('div');
-      item.className = `ag-sc-acc-item${isActive ? ' active' : ''}`;
-      const info = document.createElement('div');
-      const titleEl = document.createElement('div');
-      titleEl.className = 'ag-sc-row-title';
-      titleEl.textContent = `${maskEmail(email)}${isActive ? ` · ${st('sidecar.current', null, 'Current')}` : ''}`;
-      const descEl = document.createElement('div');
-      descEl.className = 'ag-sc-row-desc';
-      descEl.textContent = String(acc.planLabel || acc.tier || st('sidecar.authorized', null, 'Authorized'));
-      info.appendChild(titleEl);
-      info.appendChild(descEl);
-      item.appendChild(info);
-      if (!isActive) {
-        const btn = document.createElement('button');
-        btn.className = 'ag-sc-btn ag-sc-btn-ghost';
-        btn.textContent = st('sidecar.switch', null, 'Switch');
-        bindActionButton(btn, async () => {
-          const out = await apiPost('/api/invoke', { route: '/accounts-action', body: { action: 'switch', email } });
-          showToast(out?.ok ? st('sidecar.switchingTo', { email: maskEmail(email) }, maskEmail(email)) : st('sidecar.opFailed', { err: out?.error || '' }));
-          await refreshSnapshot(true);
-        });
-        item.appendChild(btn);
-      }
-      els.accList.appendChild(item);
+
+    const maxTokens = Math.max(1, ...list.map((p) => Number(p.totalTokens || 0)));
+    for (const p of list) {
+      const tr = document.createElement('tr');
+      if (selectedProject === p.name) tr.className = 'selected';
+      tr.onclick = () => {
+        selectedProject = selectedProject === p.name ? '' : p.name;
+        renderProjects(list);
+        renderHistory(latestSnapshot);
+      };
+
+      const tdName = document.createElement('td');
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'ag-sc-cell-title';
+      titleDiv.textContent = p.name;
+      const barWrap = document.createElement('div');
+      barWrap.className = 'ag-sc-proj-bar';
+      const barFill = document.createElement('span');
+      barFill.style.width = `${Math.max(2, Math.round((Number(p.totalTokens || 0) / maxTokens) * 100))}%`;
+      barWrap.appendChild(barFill);
+      tdName.appendChild(titleDiv);
+      tdName.appendChild(barWrap);
+
+      const tdCount = document.createElement('td');
+      tdCount.className = 'num';
+      tdCount.textContent = String(p.sessionCount || 0);
+
+      const tdTotal = document.createElement('td');
+      tdTotal.className = 'num';
+      tdTotal.textContent = fmtNum(p.totalTokens);
+
+      const tdIn = document.createElement('td');
+      tdIn.className = 'num';
+      tdIn.textContent = fmtNum(p.inputTokens);
+
+      const tdOut = document.createElement('td');
+      tdOut.className = 'num';
+      tdOut.textContent = fmtNum(p.outputTokens);
+
+      const tdCache = document.createElement('td');
+      tdCache.className = 'num';
+      tdCache.textContent = `${fmtNum(p.cacheReadTokens)} (${Number(p.cacheHitPct || 0).toFixed(1)}%)`;
+
+      const tdCost = document.createElement('td');
+      tdCost.className = 'num';
+      tdCost.textContent = fmtUsd(p.costUSD);
+
+      tr.append(tdName, tdCount, tdTotal, tdIn, tdOut, tdCache, tdCost);
+      els.projTbody.appendChild(tr);
     }
   }
 
-  function renderControls(snap) {
-    const bridge = snap?.nativeBridgeState || {};
-    const isDual = bridge.mountMode !== 'sidecar-only';
-    const cdpOk = Boolean(bridge.cdpConnected);
-    const winCnt = Number(bridge.injectedWindowCount || 0);
+  function renderHistory(snap) {
+    clearChildren(els.historyTbody);
+    const allSessions = Array.isArray(snap?.usageAnalytics?.sessions) ? snap.usageAnalytics.sessions : [];
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = allSessions.filter((s) => {
+      if (selectedProject && s.project !== selectedProject) return false;
+      if (!q) return true;
+      return (
+        String(s.title || '').toLowerCase().includes(q) ||
+        String(s.project || '').toLowerCase().includes(q) ||
+        String(s.modelLabel || '').toLowerCase().includes(q)
+      );
+    });
 
-    els.versionTag.textContent = `v${snap?.version || '--'}`;
-    els.modePill.className = `ag-sc-pill ${isDual ? (cdpOk ? 'ok' : 'warn') : 'ok'}`;
-    els.modePill.textContent = isDual
-      ? (cdpOk ? st('sidecar.hostMounted', { n: winCnt }, `Mounted · ${winCnt}`) : st('sidecar.pendingRestart', null, 'Restart required'))
-      : st('sidecar.sidebarOnly', null, 'Sidebar only');
-    els.subtitle.textContent = st('sidecar.subtitle', null, 'Context & quota monitor');
-
-    els.toggleDualBtn.textContent = isDual ? st('sidecar.switchSidebarOnly', null, 'Sidebar only') : st('sidecar.enableHostUi', null, 'Enable main window UI');
-    els.dualDesc.textContent = isDual
-      ? (cdpOk
-        ? st('sidecar.hostMountedDesc', { n: winCnt })
-        : st('sidecar.shortcutReadyDesc'))
-      : st('sidecar.sidebarOnlyDesc');
-
-    if (isDual && !cdpOk) {
-      els.banner.hidden = false;
-      clearChildren(els.banner);
-      const bannerTxt = document.createElement('span');
-      bannerTxt.textContent = st('sidecar.noDebugBanner');
-      els.banner.appendChild(bannerTxt);
-      const quickBtn = document.createElement('button');
-      quickBtn.className = 'ag-sc-btn ag-sc-btn-primary';
-      quickBtn.textContent = st('sidecar.relaunch');
-      bindActionButton(quickBtn, async () => {
-        showToast(st('sidecar.relaunching'));
-        const res = await apiPost('/api/relaunch', { cdpEnabled: true });
-        showToast(res?.ok ? st('sidecar.relaunchTriggered') : st('sidecar.opFailed', { err: res?.error || '' }));
-      });
-      els.banner.appendChild(quickBtn);
+    els.historyCount.textContent = `${filtered.length} / ${allSessions.length}`;
+    if (selectedProject) {
+      els.activeFilterTag.textContent = `项目: ${selectedProject}`;
+      els.activeFilterTag.hidden = false;
     } else {
-      els.banner.hidden = true;
+      els.activeFilterTag.hidden = true;
     }
 
-    const mig = snap?.migration || {};
-    if (mig.legacyAsarPatched) {
-      els.migrationBanner.hidden = false;
-      clearChildren(els.migrationBanner);
-      const migTxt = document.createElement('span');
-      migTxt.textContent = st('sidecar.legacyAsarBanner');
-      els.migrationBanner.appendChild(migTxt);
-      const cleanBtn = document.createElement('button');
-      cleanBtn.className = 'ag-sc-btn';
-      cleanBtn.textContent = st('sidecar.restoreAsar');
-      bindActionButton(cleanBtn, async () => {
-        const res = await apiPost('/api/invoke', { route: '/native-migration-restore-asar', body: {} });
-        showToast(res?.restored ? st('sidecar.pendingRestart') : st('sidecar.opFailed', { err: res?.error || '' }));
-        await refreshSnapshot(true);
-      });
-      els.migrationBanner.appendChild(cleanBtn);
-    } else {
-      els.migrationBanner.hidden = true;
+    if (filtered.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'ag-sc-muted';
+      td.textContent = '没有匹配的会话记录';
+      tr.appendChild(td);
+      els.historyTbody.appendChild(tr);
+      return;
     }
 
-    const proxyMod = snap?.modules?.data?.modules?.proxy || {};
-    els.toggleProxyBtn.textContent = proxyMod.enabled ? st('sidecar.on') : st('sidecar.off');
-    if (document.activeElement !== els.proxyUrlInput && proxyMod.proxyUrl) {
-      els.proxyUrlInput.value = proxyMod.proxyUrl;
-    }
-    els.proxyDesc.textContent = proxyMod.enabled
-      ? st('sidecar.localProxyOn', { url: proxyMod.proxyUrl || '127.0.0.1' })
-      : st('sidecar.localProxyDesc');
+    const activeId = selectedSessionId || snap?.conversationId || '';
+    for (const s of filtered.slice(0, 120)) {
+      const tr = document.createElement('tr');
+      if (s.id === activeId) tr.className = 'selected';
+      tr.onclick = () => {
+        selectedSessionId = s.id;
+        renderSessionDetail(latestSnapshot);
+        renderHistory(latestSnapshot);
+        void refreshSnapshot(false);
+      };
 
-    const cc = snap?.cloudCodeContext || {};
-    const ccEnabled = Boolean(cc.savedEnabled || cc.enabled);
-    els.toggleCcBtn.textContent = ccEnabled ? st('sidecar.on') : st('sidecar.off');
-    const starVal = cc.savedOverrides?.['*'] || cc.overrides?.['*'] || '';
-    if (document.activeElement !== els.ccLimitInput && starVal) {
-      els.ccLimitInput.value = String(starVal);
+      const tdTitle = document.createElement('td');
+      const tDiv = document.createElement('div');
+      tDiv.className = 'ag-sc-cell-title';
+      tDiv.textContent = s.title || s.id;
+      tDiv.title = s.title || s.id;
+      const subDiv = document.createElement('div');
+      subDiv.className = 'ag-sc-cell-sub';
+      subDiv.textContent = `${fmtTimeShort(s.updatedAt, s.date)} · ${s.turnCount || 0} 轮 · ${s.source}`;
+      tdTitle.append(tDiv, subDiv);
+
+      const tdProj = document.createElement('td');
+      const tag = document.createElement('span');
+      tag.className = 'ag-sc-tag';
+      tag.textContent = s.project || '未归类';
+      tdProj.appendChild(tag);
+
+      const tdModel = document.createElement('td');
+      tdModel.className = 'ag-sc-muted';
+      tdModel.textContent = s.modelLabel || '--';
+
+      const tdTotal = document.createElement('td');
+      tdTotal.className = 'num';
+      tdTotal.textContent = fmtNum(s.totalTokens);
+
+      const tdInOut = document.createElement('td');
+      tdInOut.className = 'num';
+      tdInOut.textContent = `${fmtNum(s.inputTokens)} / ${fmtNum(s.outputTokens)}`;
+
+      const tdCache = document.createElement('td');
+      tdCache.className = 'num';
+      tdCache.textContent = `${Number(s.cacheHitPct || 0).toFixed(1)}%`;
+
+      const tdCost = document.createElement('td');
+      tdCost.className = 'num';
+      tdCost.textContent = fmtUsd(s.costUSD);
+
+      tr.append(tdTitle, tdProj, tdModel, tdTotal, tdInOut, tdCache, tdCost);
+      els.historyTbody.appendChild(tr);
     }
-    els.ccDesc.textContent = ccEnabled
-      ? st('sidecar.ctxProxyRunning', { port: cc.port ? ` (127.0.0.1:${cc.port})` : '', n: cc.rewriteCount || 0 })
-      : st('sidecar.ctxProxyDesc');
   }
 
   async function refreshSnapshot(force = false) {
     try {
       const snap = await apiPost('/api/snapshot', {
         conversationId: getConversationId(),
+        selectedSessionId,
         force
       });
       if (!snap || snap.ok === false) {
-        if (force) showToast(st('sidecar.opFailed', { err: snap?.error || '' }));
+        if (force) showToast(`刷新失败: ${snap?.error || '未知错误'}`);
         return;
       }
       latestSnapshot = snap;
-      applyStaticSidecarI18n(snap);
-      renderContext(snap.scan);
+      els.versionTag.textContent = `v${snap.version || '--'}`;
+      renderKpis(snap.usageAnalytics?.summary);
+      renderSessionDetail(snap);
       renderQuota(snap.quota);
-      renderAccounts(snap.accounts);
-      renderControls(snap);
+      renderProjects(snap.usageAnalytics?.projects);
+      renderHistory(snap);
     } catch (err) {
-      showToast(st('sidecar.opFailed', { err: err?.message || err }));
+      showToast(`请求失败: ${err?.message || err}`);
     }
   }
 
-  bindActionButton(els.refreshBtn, () => refreshSnapshot(true));
-
-  bindActionButton(els.toggleDualBtn, async () => {
-    const curMode = latestSnapshot?.nativeBridgeState?.mountMode === 'sidecar-only' ? 'sidecar-only' : 'dual';
-    const nextMode = curMode === 'dual' ? 'sidecar-only' : 'dual';
-    const res = await apiPost('/api/mount-mode', { mode: nextMode });
-    showToast(res?.ok ? (nextMode === 'dual' ? st('sidecar.enableHostUi') : st('sidecar.switchSidebarOnly')) : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
-
-  bindActionButton(els.toggleProxyBtn, async () => {
-    const cur = Boolean(latestSnapshot?.modules?.data?.modules?.proxy?.enabled);
-    const proxyUrl = els.proxyUrlInput.value.trim() || latestSnapshot?.modules?.data?.modules?.proxy?.proxyUrl || 'http://127.0.0.1:7897';
-    const res = await apiPost('/api/invoke', {
-      route: '/toggle-module',
-      body: { name: 'proxy', enable: !cur, opts: { proxyUrl } }
-    });
-    showToast(res?.ok ? (cur ? st('sidecar.off') : st('sidecar.on')) : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
-
-  bindActionButton(els.saveProxyBtn, async () => {
-    const cur = Boolean(latestSnapshot?.modules?.data?.modules?.proxy?.enabled);
-    const proxyUrl = els.proxyUrlInput.value.trim();
-    const res = await apiPost('/api/invoke', {
-      route: '/toggle-module',
-      body: { name: 'proxy', enable: cur, opts: { proxyUrl } }
-    });
-    showToast(res?.ok ? st('sidecar.saveProxy') : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
-
-  bindActionButton(els.toggleCcBtn, async () => {
-    const cur = Boolean(latestSnapshot?.cloudCodeContext?.savedEnabled || latestSnapshot?.cloudCodeContext?.enabled);
-    const lim = Number(els.ccLimitInput.value || latestSnapshot?.cloudCodeContext?.savedOverrides?.['*'] || 512000);
-    const overrides = Number.isFinite(lim) && lim >= 32000 ? { '*': lim } : {};
-    const res = await apiPost('/api/invoke', {
-      route: '/cloudcode-context-save',
-      body: { enabled: !cur, overrides }
-    });
-    showToast(res?.ok ? (!cur ? st('sidecar.on') : st('sidecar.off')) : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
-
-  bindActionButton(els.saveCcBtn, async () => {
-    const lim = Number(els.ccLimitInput.value || 0);
-    if (!Number.isSafeInteger(lim) || lim < 32000 || lim > 2000000) {
-      showToast(st('sidecar.limitRangeErr'));
-      return;
+  els.refreshBtn.onclick = async () => {
+    els.refreshBtn.disabled = true;
+    try {
+      await refreshSnapshot(true);
+    } finally {
+      els.refreshBtn.disabled = false;
     }
-    const res = await apiPost('/api/invoke', {
-      route: '/cloudcode-context-save',
-      body: { enabled: true, overrides: { '*': lim } }
-    });
-    showToast(res?.ok ? st('sidecar.limitApplied', { val: lim }) : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
+  };
 
-  bindActionButton(els.syncShortcutBtn, async () => {
-    const res = await apiPost('/api/configure-launcher', { cdpEnabled: true });
-    showToast(res?.ok ? st('sidecar.shortcutSynced', { n: res.updated?.length || 0 }) : st('sidecar.opFailed', { err: res?.error || '' }));
-    await refreshSnapshot(true);
-  });
+  els.backActiveBtn.onclick = () => {
+    selectedSessionId = '';
+    void refreshSnapshot(false);
+  };
 
-  bindActionButton(els.relaunchBtn, async () => {
-    const res = await apiPost('/api/relaunch', { cdpEnabled: true });
-    showToast(res?.ok ? st('sidecar.relaunching') : st('sidecar.opFailed', { err: res?.error || '' }));
-  });
+  els.clearProjBtn.onclick = () => {
+    selectedProject = '';
+    renderProjects(latestSnapshot?.usageAnalytics?.projects);
+    renderHistory(latestSnapshot);
+  };
+
+  els.searchInput.oninput = (e) => {
+    searchQuery = String(e.target.value || '');
+    renderHistory(latestSnapshot);
+  };
 
   void refreshSnapshot(false);
   setInterval(() => {
     if (!document.hidden) void refreshSnapshot(false);
-  }, 6000);
+  }, 8000);
 })();
