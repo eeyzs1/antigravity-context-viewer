@@ -566,10 +566,10 @@ async function installNativePlugin(options = {}) {
     };
   }
 
-  // 完整模式默认补齐快捷方式调试端口与代理启动参数
+  // 仅完整模式（dual）补齐快捷方式调试端口与代理启动参数；sidecar-only 不创建/改写启动器
   let launcherResult = null;
-  if (options.configureLauncher !== false) {
-    const cdpEnabled = options.mountMode !== 'sidecar-only';
+  const cdpEnabled = options.mountMode === 'dual';
+  if (options.configureLauncher !== false && cdpEnabled) {
     const proxySpec = resolveEffectiveProxyLaunchSpec({ stateDir });
     launcherResult = configureDesktopLaunchEntries({
       platform,

@@ -12,11 +12,6 @@
     "display_name": "AGY-Context",
     "views": [
       {
-        "path": "/",
-        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "title": "AGY-Context"
-      },
-      {
         "path": "/full",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
         "title": "AGY-Context"

@@ -3854,7 +3854,7 @@ const CLI_BOOLEAN_FLAGS = new Set([
   '--clear', '--sync-cli-settings', '--no-open', '--relaunch', '--force-relaunch', '--no-launch', '--force-mac-asar', '--disk-only',
   '--check', '--check-only', '--beta', '--live', '--watch', '--install', '--quiet-no-window', '--silent', '--persistent', '--live-only', '--no-daemon', '--no-autostart', '--chinese', '--no-chinese',
   '--add-to-dock', '--keep-dock', '--no-relaunch', '--no-tun',
-  '--sidecar-only', '--restore-asar', '--no-launcher', '--keep-launcher'
+  '--sidecar-only', '--dual', '--restore-asar', '--no-launcher', '--keep-launcher'
 ]);
 
 const CLI_KNOWN_COMMANDS = new Set([
@@ -3879,8 +3879,8 @@ const CLI_POS_ARG_COMMANDS = new Set(['proxy:set', 'proxy:test', 'proxy:launch',
 
 function printUsage() {
   console.log(`用法:
-  node cli.js install-plugin [--sidecar-only] [--restore-asar] [--no-launcher] [--plugin-dir <dir>]
-                                            安装插件到 ~/.gemini/config/plugins/context-viewer
+  node cli.js install-plugin [--sidecar-only] [--dual] [--restore-asar] [--no-launcher] [--plugin-dir <dir>]
+                                            安装插件到 ~/.gemini/config/plugins/context-viewer（默认仅侧栏安全模式）
   node cli.js migrate-to-plugin [--plugin-dir <dir>]
                                             安装插件并还原旧版 app.asar 补丁
   node cli.js uninstall-plugin [--keep-launcher] [--plugin-dir <dir>]
@@ -5244,7 +5244,7 @@ async function main() {
       return val;
     };
     const pluginDirArg = parsePluginDirFlag();
-    const mountMode = args.includes('--sidecar-only') ? 'sidecar-only' : 'dual';
+    const mountMode = args.includes('--dual') && !args.includes('--sidecar-only') ? 'dual' : 'sidecar-only';
     const restoreLegacyAsar = cmd === 'migrate-to-plugin' || args.includes('--restore-asar');
     const configureLauncher = !args.includes('--no-launcher');
     const res = await installNativePlugin({

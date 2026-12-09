@@ -177,7 +177,7 @@ export async function bootNativeSidecarRuntime(options = {}) {
   })();
 
   const runtimeState = {
-    mountMode: savedSettings?.nativeMountMode === 'sidecar-only' ? 'sidecar-only' : 'dual',
+    mountMode: savedSettings?.nativeMountMode === 'dual' ? 'dual' : 'sidecar-only',
     cdpConnected: false,
     cdpPort: null,
     injectedWindowCount: 0,
@@ -287,10 +287,10 @@ export async function bootNativeSidecarRuntime(options = {}) {
     } catch { }
   }
 
-  // 完整挂载模式下首次静默同步快捷方式调试端口与代理参数
-  if (!isTestMode && options.skipAutoLauncherSync !== true) {
+  // 仅完整挂载模式下首次静默同步快捷方式调试端口与代理参数（sidecar-only 不修改桌面启动器）
+  if (!isTestMode && options.skipAutoLauncherSync !== true && runtimeState.mountMode === 'dual') {
     try {
-      await syncLauncherConfig({ cdpEnabled: runtimeState.mountMode === 'dual' });
+      await syncLauncherConfig({ cdpEnabled: true });
     } catch { }
   }
 

@@ -6341,7 +6341,7 @@ function getPluginSettings(options = {}) {
       ? uiPrefs.compactionLineObservations
       : null,
     auxCoexistMode: uiPrefs.auxCoexistMode === 'split' ? 'split' : 'tab',
-    nativeMountMode: uiPrefs.nativeMountMode === 'sidecar-only' ? 'sidecar-only' : 'dual',
+    nativeMountMode: uiPrefs.nativeMountMode === 'dual' ? 'dual' : 'sidecar-only',
     cloudCodeContextProxyEnabled: uiPrefs.cloudCodeContextProxyEnabled === true,
     cloudCodeContextOverrides: (uiPrefs.cloudCodeContextOverrides && typeof uiPrefs.cloudCodeContextOverrides === 'object' && !Array.isArray(uiPrefs.cloudCodeContextOverrides))
       ? uiPrefs.cloudCodeContextOverrides
@@ -7019,7 +7019,7 @@ function savePluginSettings(payload = {}, options = {}) {
       }
     }
     if (incomingUiPrefs.nativeMountMode !== undefined) {
-      incomingUiPrefs.nativeMountMode = incomingUiPrefs.nativeMountMode === 'sidecar-only' ? 'sidecar-only' : 'dual';
+      incomingUiPrefs.nativeMountMode = incomingUiPrefs.nativeMountMode === 'dual' ? 'dual' : 'sidecar-only';
     }
     if (incomingUiPrefs.cloudCodeContextProxyEnabled !== undefined) {
       incomingUiPrefs.cloudCodeContextProxyEnabled = Boolean(incomingUiPrefs.cloudCodeContextProxyEnabled);

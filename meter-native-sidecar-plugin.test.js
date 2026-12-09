@@ -536,12 +536,12 @@ test('sidecars/panel/main.mjs: 独立模式防跨站与防 GET CSRF、Header 鉴
     assert.equal(noTok.status, 401);
     const queryTok = await fetchLocal(`/api/health?token=${encodeURIComponent(rt.standaloneToken)}`);
     assert.equal(queryTok.status, 401);
-    const getWriteAttempt = await fetchLocal('/api/mount-mode?mode=sidecar-only', {
+    const getWriteAttempt = await fetchLocal('/api/mount-mode?mode=dual', {
       method: 'GET',
       headers: { 'x-sidecar-token': rt.standaloneToken }
     });
     assert.equal(getWriteAttempt.status, 405);
-    assert.equal(rt.getNativeBridgeState().mountMode, 'dual');
+    assert.equal(rt.getNativeBridgeState().mountMode, 'sidecar-only');
 
     const evilOrigin = await fetchLocal('/api/health', {
       headers: { 'x-sidecar-token': rt.standaloneToken, 'Origin': 'https://evil.example' }
@@ -571,13 +571,19 @@ test('sidecars/panel/main.mjs: 独立模式防跨站与防 GET CSRF、Header 鉴
     });
     assert.equal(JSON.parse(blockedInvoke.text).ok, false);
 
-    // 6. POST 挂载模式切换 dual -> sidecar-only -> dual
+    // 6. POST 挂载模式切换 sidecar-only -> dual -> sidecar-only
+    const switchOn = await fetchLocal('/api/mount-mode', { method: 'POST', body: { mode: 'dual' }, headers: authHeaders });
+    assert.equal(JSON.parse(switchOn.text).mountMode, 'dual');
+    assert.equal(rt.getNativeBridgeState().mountMode, 'dual');
+
     const switchOff = await fetchLocal('/api/mount-mode', { method: 'POST', body: { mode: 'sidecar-only' }, headers: authHeaders });
     assert.equal(JSON.parse(switchOff.text).mountMode, 'sidecar-only');
     assert.equal(rt.getNativeBridgeState().mountMode, 'sidecar-only');
 
-    const switchOn = await fetchLocal('/api/mount-mode', { method: 'POST', body: { mode: 'dual' }, headers: authHeaders });
-    assert.equal(JSON.parse(switchOn.text).mountMode, 'dual');
+    // 7. sidecar.json 仅注册左侧边栏入口，避免占用原生右侧辅助栏（Side Question）
+    const sidecarManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'panel', 'sidecar.json'), 'utf8'));
+    const entrypoints = (sidecarManifest?.ui_config?.views || []).map((v) => v.entrypoint);
+    assert.deepEqual(entrypoints, ['SIDECAR_UI_ENTRYPOINT_SIDEBAR']);
   } finally {
     if (rt) await rt.shutdown({ disposeWindows: false });
     if (prevTestMode === undefined) delete process.env.AG_METER_TEST_MODE;
