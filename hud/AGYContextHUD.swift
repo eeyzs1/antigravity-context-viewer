@@ -213,34 +213,57 @@ final class FloatingIndicatorPanel: NSPanel {
     private var didDrag = false
     private(set) var isDragging = false
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    override func mouseDown(with event: NSEvent) {
-        dragStartScreen = NSEvent.mouseLocation
-        dragStartOrigin = frame.origin
-        didDrag = false
-        isDragging = true
+    private func isInsideButton(_ view: NSView?) -> Bool {
+        var cur = view
+        while let v = cur {
+            if v is NSButton { return true }
+            if v === contentView { break }
+            cur = v.superview
+        }
+        return false
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        let cur = NSEvent.mouseLocation
-        let dx = cur.x - dragStartScreen.x
-        let dy = cur.y - dragStartScreen.y
-        if hypot(dx, dy) > 4 {
-            didDrag = true
-            setFrameOrigin(NSPoint(x: dragStartOrigin.x + dx, y: dragStartOrigin.y + dy))
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            if let hit = contentView?.hitTest(event.locationInWindow), isInsideButton(hit) {
+                super.sendEvent(event)
+                return
+            }
+            dragStartScreen = NSEvent.mouseLocation
+            dragStartOrigin = frame.origin
+            didDrag = false
+            isDragging = true
+        case .leftMouseDragged:
+            if isDragging {
+                let cur = NSEvent.mouseLocation
+                let dx = cur.x - dragStartScreen.x
+                let dy = cur.y - dragStartScreen.y
+                if hypot(dx, dy) > 2 {
+                    didDrag = true
+                    setFrameOrigin(NSPoint(x: dragStartOrigin.x + dx, y: dragStartOrigin.y + dy))
+                }
+                return
+            }
+            super.sendEvent(event)
+        case .leftMouseUp:
+            if isDragging {
+                isDragging = false
+                if didDrag {
+                    onDragFinished?(frame.origin)
+                } else if event.clickCount == 2 {
+                    onDoubleClick?()
+                }
+                didDrag = false
+                return
+            }
+            super.sendEvent(event)
+        default:
+            super.sendEvent(event)
         }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        isDragging = false
-        if didDrag {
-            onDragFinished?(frame.origin)
-        } else if event.clickCount == 2 {
-            onDoubleClick?()
-        }
-        didDrag = false
     }
 }
 
@@ -434,21 +457,6 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
         setupCardContainer()
         setupPillContainer()
 
-        fxView.addSubview(cardContainer)
-        fxView.addSubview(pillContainer)
-
-        NSLayoutConstraint.activate([
-            cardContainer.topAnchor.constraint(equalTo: fxView.topAnchor),
-            cardContainer.leadingAnchor.constraint(equalTo: fxView.leadingAnchor),
-            cardContainer.trailingAnchor.constraint(equalTo: fxView.trailingAnchor),
-            cardContainer.bottomAnchor.constraint(equalTo: fxView.bottomAnchor),
-
-            pillContainer.topAnchor.constraint(equalTo: fxView.topAnchor),
-            pillContainer.leadingAnchor.constraint(equalTo: fxView.leadingAnchor),
-            pillContainer.trailingAnchor.constraint(equalTo: fxView.trailingAnchor),
-            pillContainer.bottomAnchor.constraint(equalTo: fxView.bottomAnchor)
-        ])
-
         applyExpandCollapseMode(reposition: false)
 
         panel.onDoubleClick = { [weak self] in self?.toggleExpandCollapse() }
@@ -636,8 +644,18 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyExpandCollapseMode(reposition: Bool) {
-        cardContainer.isHidden = !isExpanded
-        pillContainer.isHidden = isExpanded
+        let active = isExpanded ? cardContainer : pillContainer
+        let inactive = isExpanded ? pillContainer : cardContainer
+        inactive.removeFromSuperview()
+        if active.superview !== fxView {
+            fxView.addSubview(active)
+            NSLayoutConstraint.activate([
+                active.topAnchor.constraint(equalTo: fxView.topAnchor),
+                active.leadingAnchor.constraint(equalTo: fxView.leadingAnchor),
+                active.trailingAnchor.constraint(equalTo: fxView.trailingAnchor),
+                active.bottomAnchor.constraint(equalTo: fxView.bottomAnchor)
+            ])
+        }
         fxView.layer?.cornerRadius = isExpanded ? 14 : 13
         if reposition {
             syncWindowPositionAndVisibility()
