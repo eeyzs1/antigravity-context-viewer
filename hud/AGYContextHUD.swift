@@ -3,6 +3,12 @@ import CoreGraphics
 
 // MARK: - Models
 
+struct ContextBreakdown: Decodable {
+    let instructionsAndTools: Double
+    let conversation: Double
+    let free: Double
+}
+
 struct QuotaPoolItem: Decodable {
     let title: String
     let w5hPct: Double?
@@ -40,6 +46,7 @@ struct HudPayload: Decodable {
     let contextUsed: Double?
     let contextBudget: Double?
     let contextPct: Double?
+    let contextBreakdown: ContextBreakdown?
     let cacheHitPct: Double?
     let tps: Double?
     let ttftSec: Double?
@@ -68,6 +75,19 @@ func fmtTokens(_ raw: Double?) -> String {
     return "\(Int(v.rounded()))"
 }
 
+func fmtCap(_ raw: Double?) -> String {
+    guard let v = raw, v.isFinite, v > 0 else { return "--" }
+    if v >= 1e6 {
+        let m = v / 1e6
+        return m.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(m))M" : String(format: "%.1fM", m)
+    }
+    if v >= 1e3 {
+        let k = v / 1e3
+        return k.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(k))K" : String(format: "%.1fK", k)
+    }
+    return "\(Int(v.rounded()))"
+}
+
 func fmtUsd(_ raw: Double?) -> String {
     guard let v = raw, v.isFinite else { return "--" }
     if v == 0 { return "$0.00" }
@@ -79,6 +99,103 @@ func fmtPct(_ raw: Double?, decimals: Int = 1) -> String {
     guard let v = raw, v.isFinite else { return "--%" }
     if decimals == 0 { return "\(Int(v.rounded()))%" }
     return String(format: "%.\(decimals)f%%", v)
+}
+
+// MARK: - Custom Drawing Controls (Antigravity Indicator Style)
+
+final class RingProgressView: NSView {
+    var fraction: CGFloat = 0 { didSet { needsDisplay = true } }
+    var ringColor: NSColor = .labelColor { didSet { needsDisplay = true } }
+    var trackColor: NSColor = NSColor.labelColor.withAlphaComponent(0.14) { didSet { needsDisplay = true } }
+    var lineWidth: CGFloat = 2.2 { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 16, height: 16) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let side = min(bounds.width, bounds.height) - lineWidth
+        guard side > 2 else { return }
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        let radius = side / 2
+
+        let track = NSBezierPath()
+        track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+        track.lineWidth = lineWidth
+        trackColor.setStroke()
+        track.stroke()
+
+        let clamped = max(0, min(1, fraction))
+        if clamped > 0.005 {
+            let startDeg: CGFloat = 90
+            let endDeg: CGFloat = 90 - 360 * clamped
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: radius, startAngle: startDeg, endAngle: endDeg, clockwise: true)
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            ringColor.setStroke()
+            arc.stroke()
+        }
+    }
+}
+
+final class SegmentedContextBar: NSView {
+    var instrRatio: CGFloat = 0 { didSet { needsDisplay = true } }
+    var convRatio: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 6) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let r = bounds
+        guard r.width > 4, r.height > 2 else { return }
+        let radius = r.height / 2
+
+        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).addClip()
+
+        NSColor.labelColor.withAlphaComponent(0.10).setFill()
+        r.fill()
+
+        let w1 = max(0, min(r.width, r.width * instrRatio))
+        let w2 = max(0, min(r.width - w1, r.width * convRatio))
+
+        if w1 > 0 {
+            NSColor.labelColor.withAlphaComponent(0.72).setFill()
+            NSRect(x: r.minX, y: r.minY, width: w1, height: r.height).fill()
+        }
+        if w2 > 0 {
+            NSColor.labelColor.withAlphaComponent(0.36).setFill()
+            NSRect(x: r.minX + w1, y: r.minY, width: w2, height: r.height).fill()
+        }
+    }
+}
+
+final class LegendDotView: NSView {
+    var fillColor: NSColor? { didSet { needsDisplay = true } }
+    var strokeColor: NSColor? { didSet { needsDisplay = true } }
+
+    init(fill: NSColor?, stroke: NSColor? = nil) {
+        self.fillColor = fill
+        self.strokeColor = stroke
+        super.init(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 8, height: 8) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let path = NSBezierPath(ovalIn: inset)
+        if let fill = fillColor {
+            fill.setFill()
+            path.fill()
+        }
+        if let stroke = strokeColor {
+            path.lineWidth = 1.2
+            stroke.setStroke()
+            path.stroke()
+        }
+    }
 }
 
 // MARK: - Floating Pill Panel
@@ -122,18 +239,26 @@ final class FloatingPillPanel: NSPanel {
     }
 }
 
-// MARK: - Popover Content View
+// MARK: - Popover Content View (Antigravity Indicator Style)
 
 final class HudPopoverViewController: NSViewController {
-    private let titleLabel = NSTextField(labelWithString: "等待会话…")
-    private let metaLabel = NSTextField(labelWithString: "--")
-    private let ctxLabel = NSTextField(labelWithString: "上下文: --")
-    private let speedLabel = NSTextField(labelWithString: "速率: --")
-    private let sessLabel = NSTextField(labelWithString: "会话累计: --")
-    private let projLabel = NSTextField(labelWithString: "项目累计: --")
-    private let todayLabel = NSTextField(labelWithString: "今日 / 总计: --")
-    private let quotaStack = NSStackView()
-    private let followBtn = NSButton(title: "跟随 Antigravity: 开", target: nil, action: nil)
+    private let ctxPctLabel = NSTextField(labelWithString: "--% used")
+    private let ctxRatioLabel = NSTextField(labelWithString: "-- of -- tokens")
+    private let segBar = SegmentedContextBar()
+    private let instrValLabel = NSTextField(labelWithString: "--")
+    private let convValLabel = NSTextField(labelWithString: "--")
+    private let freeValLabel = NSTextField(labelWithString: "--")
+
+    private let usageStack = NSStackView()
+
+    private let speedValLabel = NSTextField(labelWithString: "--")
+    private let sessKeyLabel = NSTextField(labelWithString: "This session")
+    private let sessValLabel = NSTextField(labelWithString: "--")
+    private let projKeyLabel = NSTextField(labelWithString: "Project")
+    private let projValLabel = NSTextField(labelWithString: "--")
+    private let todayValLabel = NSTextField(labelWithString: "--")
+
+    private let followBtn = NSButton(title: "Follow", target: nil, action: nil)
 
     var onToggleFollow: (() -> Void)?
     var onResetDock: (() -> Void)?
@@ -141,135 +266,308 @@ final class HudPopoverViewController: NSViewController {
     var onQuit: (() -> Void)?
     var followEnabled: Bool = true {
         didSet {
-            followBtn.title = followEnabled ? "跟随 Antigravity: 开" : "始终置顶显示"
+            followBtn.title = followEnabled ? "Follow: On" : "Always Show"
         }
     }
 
+    private func makeSectionHeader(_ text: String) -> NSTextField {
+        let lbl = NSTextField(labelWithString: text)
+        lbl.font = .systemFont(ofSize: 12, weight: .medium)
+        lbl.textColor = .secondaryLabelColor
+        return lbl
+    }
+
+    private func makeLegendRow(dot: NSView, title: String, valueLabel: NSTextField) -> NSStackView {
+        let t = NSTextField(labelWithString: title)
+        t.font = .systemFont(ofSize: 12.5, weight: .regular)
+        t.textColor = .labelColor
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        valueLabel.textColor = .labelColor
+        valueLabel.alignment = .right
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [dot, t, spacer, valueLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func makeMetricRow(keyLabel: NSTextField, valLabel: NSTextField, valColor: NSColor = .labelColor) -> NSStackView {
+        keyLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        keyLabel.textColor = .secondaryLabelColor
+        keyLabel.lineBreakMode = .byTruncatingTail
+
+        valLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        valLabel.textColor = valColor
+        valLabel.alignment = .right
+        valLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [keyLabel, spacer, valLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func makeDivider() -> NSView {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return v
+    }
+
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 348, height: 310))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 344, height: 470))
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
+        // 1. Context Window section (matches Antigravity Indicator)
+        let ctxHeader = makeSectionHeader("Context Window")
 
-        metaLabel.font = .systemFont(ofSize: 11)
-        metaLabel.textColor = .secondaryLabelColor
-        metaLabel.lineBreakMode = .byTruncatingTail
+        ctxPctLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        ctxRatioLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        ctxRatioLabel.textColor = .secondaryLabelColor
+        ctxRatioLabel.alignment = .right
 
-        for lbl in [ctxLabel, speedLabel, sessLabel, projLabel, todayLabel] {
-            lbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-            lbl.lineBreakMode = .byTruncatingTail
-        }
+        let ctxSpacer = NSView()
+        ctxSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let ctxTopRow = NSStackView(views: [ctxPctLabel, ctxSpacer, ctxRatioLabel])
+        ctxTopRow.orientation = .horizontal
+        ctxTopRow.alignment = .firstBaseline
 
-        quotaStack.orientation = .vertical
-        quotaStack.alignment = .leading
-        quotaStack.spacing = 4
+        segBar.translatesAutoresizingMaskIntoConstraints = false
+        segBar.heightAnchor.constraint(equalToConstant: 6).isActive = true
 
-        let sep1 = NSBox(); sep1.boxType = .separator
-        let sep2 = NSBox(); sep2.boxType = .separator
-        let sep3 = NSBox(); sep3.boxType = .separator
+        let instrRow = makeLegendRow(
+            dot: LegendDotView(fill: NSColor.labelColor.withAlphaComponent(0.72)),
+            title: "Instructions and tools",
+            valueLabel: instrValLabel
+        )
+        let convRow = makeLegendRow(
+            dot: LegendDotView(fill: NSColor.labelColor.withAlphaComponent(0.36)),
+            title: "Conversation",
+            valueLabel: convValLabel
+        )
+        let freeRow = makeLegendRow(
+            dot: LegendDotView(fill: nil, stroke: NSColor.secondaryLabelColor.withAlphaComponent(0.7)),
+            title: "Free",
+            valueLabel: freeValLabel
+        )
 
+        // 2. Usage section (matches Antigravity Indicator)
+        let usageHeader = makeSectionHeader("Usage")
+        usageStack.orientation = .vertical
+        usageStack.alignment = .leading
+        usageStack.spacing = 9
+
+        // 3. Speed & Tokens section
+        let speedHeader = makeSectionHeader("Speed & Tokens")
+        let speedRow = makeMetricRow(keyLabel: NSTextField(labelWithString: "Speed"), valLabel: speedValLabel, valColor: .systemGreen)
+        let sessRow = makeMetricRow(keyLabel: sessKeyLabel, valLabel: sessValLabel)
+        let projRow = makeMetricRow(keyLabel: projKeyLabel, valLabel: projValLabel)
+        let todayRow = makeMetricRow(keyLabel: NSTextField(labelWithString: "Today · Cache"), valLabel: todayValLabel)
+
+        // 4. Compact action bar
         followBtn.bezelStyle = .rounded
-        followBtn.controlSize = .small
+        followBtn.controlSize = .mini
         followBtn.target = self
         followBtn.action = #selector(handleToggleFollow)
 
-        let dockBtn = NSButton(title: "停靠左下角", target: self, action: #selector(handleResetDock))
+        let dockBtn = NSButton(title: "Bottom-Left", target: self, action: #selector(handleResetDock))
         dockBtn.bezelStyle = .rounded
-        dockBtn.controlSize = .small
+        dockBtn.controlSize = .mini
 
-        let refreshBtn = NSButton(title: "刷新", target: self, action: #selector(handleRefresh))
+        let refreshBtn = NSButton(title: "Refresh", target: self, action: #selector(handleRefresh))
         refreshBtn.bezelStyle = .rounded
-        refreshBtn.controlSize = .small
+        refreshBtn.controlSize = .mini
 
-        let quitBtn = NSButton(title: "退出", target: self, action: #selector(handleQuit))
+        let quitBtn = NSButton(title: "Quit", target: self, action: #selector(handleQuit))
         quitBtn.bezelStyle = .rounded
-        quitBtn.controlSize = .small
+        quitBtn.controlSize = .mini
 
         let btnRow = NSStackView(views: [followBtn, dockBtn, refreshBtn, quitBtn])
         btnRow.orientation = .horizontal
         btnRow.spacing = 6
 
+        let div1 = makeDivider()
+        let div2 = makeDivider()
+        let div3 = makeDivider()
+
         let stack = NSStackView(views: [
-            titleLabel,
-            metaLabel,
-            sep1,
-            ctxLabel,
-            speedLabel,
-            sessLabel,
-            projLabel,
-            todayLabel,
-            sep2,
-            quotaStack,
-            sep3,
+            ctxHeader,
+            ctxTopRow,
+            segBar,
+            instrRow,
+            convRow,
+            freeRow,
+            div1,
+            usageHeader,
+            usageStack,
+            div2,
+            speedHeader,
+            speedRow,
+            sessRow,
+            projRow,
+            todayRow,
+            div3,
             btnRow
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
+        stack.setCustomSpacing(4, after: ctxHeader)
+        stack.setCustomSpacing(10, after: freeRow)
+        stack.setCustomSpacing(10, after: div1)
+        stack.setCustomSpacing(6, after: usageHeader)
+        stack.setCustomSpacing(10, after: usageStack)
+        stack.setCustomSpacing(10, after: div2)
+        stack.setCustomSpacing(5, after: speedHeader)
+        stack.setCustomSpacing(10, after: todayRow)
+        stack.setCustomSpacing(8, after: div3)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-            sep1.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            sep2.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            sep3.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            ctxTopRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            segBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            instrRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            convRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            freeRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            div1.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            usageStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            div2.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            speedRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            sessRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            projRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            todayRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            div3.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
 
         self.view = root
     }
 
+    private func buildQuotaLine(label: String, reset: String, pct: Double?) -> NSStackView {
+        let leftStack = NSStackView()
+        leftStack.orientation = .vertical
+        leftStack.alignment = .leading
+        leftStack.spacing = 1
+
+        let mainLbl = NSTextField(labelWithString: label)
+        mainLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
+        mainLbl.textColor = .secondaryLabelColor
+        leftStack.addArrangedSubview(mainLbl)
+
+        if !reset.isEmpty {
+            let subLbl = NSTextField(labelWithString: "Resets in \(reset)")
+            subLbl.font = .systemFont(ofSize: 11.5, weight: .regular)
+            subLbl.textColor = .tertiaryLabelColor
+            leftStack.addArrangedSubview(subLbl)
+        }
+
+        let pctLbl = NSTextField(labelWithString: pct != nil ? "\(Int(pct!.rounded()))% left" : "--% left")
+        pctLbl.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        pctLbl.textColor = .secondaryLabelColor
+        pctLbl.alignment = .right
+
+        let ring = RingProgressView()
+        ring.translatesAutoresizingMaskIntoConstraints = false
+        ring.widthAnchor.constraint(equalToConstant: 15).isActive = true
+        ring.heightAnchor.constraint(equalToConstant: 15).isActive = true
+        ring.lineWidth = 2.0
+        let val = pct ?? 0
+        ring.fraction = CGFloat(val / 100.0)
+        if pct == nil {
+            ring.ringColor = .tertiaryLabelColor
+        } else if val <= 15 {
+            ring.ringColor = .systemRed
+        } else if val <= 35 {
+            ring.ringColor = .systemOrange
+        } else {
+            ring.ringColor = NSColor(calibratedRed: 0.24, green: 0.65, blue: 0.30, alpha: 1.0)
+        }
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [leftStack, spacer, pctLbl, ring])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
     func update(with data: HudPayload?) {
         guard let d = data, d.ok else {
-            titleLabel.stringValue = "AGY-Context HUD"
-            metaLabel.stringValue = data?.error ?? "正在连接本地数据…"
+            ctxPctLabel.stringValue = "--% used"
+            ctxRatioLabel.stringValue = data?.error ?? "Connecting…"
             return
         }
-        titleLabel.stringValue = d.title ?? "当前会话"
-        let proj = d.project ?? "--"
-        let model = d.modelLabel ?? "--"
-        metaLabel.stringValue = "[\(proj)]  \(model)"
 
-        let ctxPctStr = fmtPct(d.contextPct, decimals: 1)
-        let usedStr = fmtTokens(d.contextUsed)
-        let capStr = fmtTokens(d.contextBudget)
-        let cacheStr = fmtPct(d.cacheHitPct, decimals: 0)
-        ctxLabel.stringValue = "上下文: \(ctxPctStr) (\(usedStr) / \(capStr)) · 缓存命中 \(cacheStr)"
+        let pct = d.contextPct ?? 0
+        ctxPctLabel.stringValue = "\(Int(pct.rounded()))% used"
+        ctxRatioLabel.stringValue = "\(fmtTokens(d.contextUsed)) of \(fmtCap(d.contextBudget)) tokens"
 
-        let tpsStr = d.tps != nil ? String(format: "%.1f tok/s", d.tps!) : "-- tok/s"
-        let ttftStr = d.ttftSec != nil ? String(format: "%.2fs", d.ttftSec!) : "--"
-        speedLabel.stringValue = "速率: \(tpsStr) · 首字 \(ttftStr) · \(d.running == true ? "生成中" : "就绪")"
+        let budget = max(1.0, d.contextBudget ?? 0)
+        let instr = d.contextBreakdown?.instructionsAndTools ?? 0
+        let conv = d.contextBreakdown?.conversation ?? (d.contextUsed ?? 0)
+        let free = d.contextBreakdown?.free ?? max(0, (d.contextBudget ?? 0) - (d.contextUsed ?? 0))
 
-        if let s = d.session {
-            sessLabel.stringValue = "本会话: \(fmtTokens(s.totalTokens)) (入 \(fmtTokens(s.inputTokens)) / 出 \(fmtTokens(s.outputTokens)) · \(fmtUsd(s.costUSD)))"
-        }
-        if let p = d.projectTotal {
-            projLabel.stringValue = "本项目(\(p.name)): \(fmtTokens(p.totalTokens)) · \(p.sessionCount) 会话 · \(fmtUsd(p.costUSD))"
-        }
-        todayLabel.stringValue = "今日: \(fmtTokens(d.todayTokens)) · 累计: \(fmtTokens(d.grandTotalTokens)) (\(fmtUsd(d.totalCostUSD)))"
+        segBar.instrRatio = CGFloat(instr / budget)
+        segBar.convRatio = CGFloat(conv / budget)
+        instrValLabel.stringValue = fmtTokens(instr)
+        convValLabel.stringValue = fmtTokens(conv)
+        freeValLabel.stringValue = fmtTokens(free)
 
-        quotaStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        usageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if let pools = d.pools, !pools.isEmpty {
-            for pool in pools.prefix(3) {
-                let p5 = fmtPct(pool.w5hPct, decimals: 0)
-                let p7 = fmtPct(pool.w7dPct, decimals: 0)
-                let r5 = pool.w5hReset.isEmpty ? "" : "(\(pool.w5hReset))"
-                let r7 = pool.w7dReset.isEmpty ? "" : "(\(pool.w7dReset))"
-                let row = NSTextField(labelWithString: "\(pool.title): 5H \(p5)\(r5) · 7D \(p7)\(r7)")
-                row.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-                row.textColor = .secondaryLabelColor
-                quotaStack.addArrangedSubview(row)
+            for pool in pools.prefix(2) {
+                let poolTitle = NSTextField(labelWithString: pool.title)
+                poolTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+                poolTitle.textColor = .labelColor
+                usageStack.addArrangedSubview(poolTitle)
+
+                let r7 = buildQuotaLine(label: "Weekly limit", reset: pool.w7dReset, pct: pool.w7dPct)
+                usageStack.addArrangedSubview(r7)
+                r7.widthAnchor.constraint(equalTo: usageStack.widthAnchor).isActive = true
+
+                let r5 = buildQuotaLine(label: "5h limit", reset: pool.w5hReset, pct: pool.w5hPct)
+                usageStack.addArrangedSubview(r5)
+                r5.widthAnchor.constraint(equalTo: usageStack.widthAnchor).isActive = true
             }
         } else {
-            let empty = NSTextField(labelWithString: "配额: 等待语言服务器就绪")
-            empty.font = .systemFont(ofSize: 11)
+            let empty = NSTextField(labelWithString: "Waiting for quota snapshot…")
+            empty.font = .systemFont(ofSize: 12)
             empty.textColor = .secondaryLabelColor
-            quotaStack.addArrangedSubview(empty)
+            usageStack.addArrangedSubview(empty)
         }
+
+        let tpsStr = d.tps != nil ? String(format: "%.1f tok/s", d.tps!) : "-- tok/s"
+        let ttftStr = d.ttftSec != nil ? String(format: "%.1fs", d.ttftSec!) : "--"
+        speedValLabel.stringValue = "\(tpsStr) · TTFT \(ttftStr)"
+        speedValLabel.textColor = d.tps != nil ? NSColor(calibratedRed: 0.16, green: 0.65, blue: 0.34, alpha: 1.0) : .secondaryLabelColor
+
+        if let s = d.session {
+            let titleShort = (d.title ?? "Session").prefix(18)
+            sessKeyLabel.stringValue = "Session (\(titleShort))"
+            sessValLabel.stringValue = "\(fmtTokens(s.totalTokens)) · \(fmtUsd(s.costUSD))"
+        }
+        if let p = d.projectTotal {
+            projKeyLabel.stringValue = "Project (\(p.name))"
+            projValLabel.stringValue = "\(fmtTokens(p.totalTokens)) · \(fmtUsd(p.costUSD))"
+        }
+        todayValLabel.stringValue = "\(fmtTokens(d.todayTokens)) · \(fmtPct(d.cacheHitPct, decimals: 0))"
     }
 
     @objc private func handleToggleFollow() { onToggleFollow?() }
@@ -286,11 +584,11 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let popoverVC = HudPopoverViewController()
 
-    private let dotView = NSView()
-    private let ctxField = NSTextField(labelWithString: "Ctx --%")
+    private let ctxRing = RingProgressView()
+    private let ctxField = NSTextField(labelWithString: "--%")
     private let speedField = NSTextField(labelWithString: "-- tok/s")
-    private let quotaField = NSTextField(labelWithString: "5H --% · 7D --%")
-    private let sessField = NSTextField(labelWithString: "Sess --")
+    private let quotaRing = RingProgressView()
+    private let quotaField = NSTextField(labelWithString: "5H --%")
 
     private var bridgeProc: Process?
     private var bridgeStdin: Pipe?
@@ -334,7 +632,7 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupFloatingPanel() {
         panel = FloatingPillPanel(
-            contentRect: NSRect(x: 200, y: 120, width: 390, height: 28),
+            contentRect: NSRect(x: 200, y: 120, width: 256, height: 28),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -348,43 +646,56 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
 
         let fx = NSVisualEffectView(frame: panel.contentView!.bounds)
         fx.autoresizingMask = [.width, .height]
-        fx.material = .hudWindow
+        fx.material = .popover
         fx.blendingMode = .behindWindow
         fx.state = .active
         fx.wantsLayer = true
-        fx.layer?.cornerRadius = 11
+        fx.layer?.cornerRadius = 14
         fx.layer?.masksToBounds = true
         fx.layer?.borderWidth = 0.75
         fx.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
         panel.contentView = fx
 
-        dotView.wantsLayer = true
-        dotView.layer?.cornerRadius = 3.5
-        dotView.layer?.backgroundColor = NSColor.systemGreen.cgColor
-        dotView.translatesAutoresizingMaskIntoConstraints = false
+        ctxRing.translatesAutoresizingMaskIntoConstraints = false
+        ctxRing.lineWidth = 2.2
+        ctxRing.ringColor = .labelColor
 
-        for f in [ctxField, speedField, quotaField, sessField] {
+        quotaRing.translatesAutoresizingMaskIntoConstraints = false
+        quotaRing.lineWidth = 2.0
+        quotaRing.ringColor = NSColor(calibratedRed: 0.24, green: 0.65, blue: 0.30, alpha: 1.0)
+
+        for f in [ctxField, speedField, quotaField] {
             f.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
             f.textColor = .labelColor
             f.lineBreakMode = .byClipping
         }
         quotaField.textColor = .secondaryLabelColor
-        sessField.textColor = .secondaryLabelColor
 
         let sep1 = makeSep()
         let sep2 = makeSep()
-        let sep3 = makeSep()
 
-        let stack = NSStackView(views: [dotView, ctxField, sep1, speedField, sep2, quotaField, sep3, sessField])
+        let ctxGroup = NSStackView(views: [ctxRing, ctxField])
+        ctxGroup.orientation = .horizontal
+        ctxGroup.alignment = .centerY
+        ctxGroup.spacing = 5
+
+        let quotaGroup = NSStackView(views: [quotaRing, quotaField])
+        quotaGroup.orientation = .horizontal
+        quotaGroup.alignment = .centerY
+        quotaGroup.spacing = 5
+
+        let stack = NSStackView(views: [ctxGroup, sep1, speedField, sep2, quotaGroup])
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 7
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         fx.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            dotView.widthAnchor.constraint(equalToConstant: 7),
-            dotView.heightAnchor.constraint(equalToConstant: 7),
+            ctxRing.widthAnchor.constraint(equalToConstant: 15),
+            ctxRing.heightAnchor.constraint(equalToConstant: 15),
+            quotaRing.widthAnchor.constraint(equalToConstant: 14),
+            quotaRing.heightAnchor.constraint(equalToConstant: 14),
             stack.leadingAnchor.constraint(equalTo: fx.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: fx.trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: fx.centerYAnchor)
@@ -405,10 +716,10 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
     private func makeSep() -> NSView {
         let v = NSView()
         v.wantsLayer = true
-        v.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        v.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
         v.translatesAutoresizingMaskIntoConstraints = false
         v.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 11).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 12).isActive = true
         return v
     }
 
@@ -521,8 +832,8 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
             if !panel.isDragging && !popover.isShown {
                 var targetX = agFrame.origin.x + offsetX
                 var targetY = agFrame.origin.y + offsetY
-                let fitting = panel.contentView?.fittingSize ?? NSSize(width: 390, height: 28)
-                let panelW = max(280, fitting.width)
+                let fitting = panel.contentView?.fittingSize ?? NSSize(width: 256, height: 28)
+                let panelW = max(210, fitting.width)
                 let panelH: CGFloat = 28
 
                 if let screen = NSScreen.screens.first(where: { $0.frame.intersects(agFrame) }) ?? NSScreen.main {
@@ -601,7 +912,7 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
             bridgeProc = proc
             bridgeStdin = inPipe
         } catch {
-            ctxField.stringValue = "HUD 启动失败"
+            ctxField.stringValue = "Err"
         }
     }
 
@@ -626,38 +937,46 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyPayloadToUI(_ d: HudPayload) {
         guard d.ok else {
-            dotView.layer?.backgroundColor = NSColor.systemGray.cgColor
-            ctxField.stringValue = "Ctx --%"
+            ctxRing.fraction = 0
+            ctxField.stringValue = "--%"
             speedField.stringValue = "-- tok/s"
             return
         }
 
-        dotView.layer?.backgroundColor = (d.running == true ? NSColor.systemBlue : NSColor.systemGreen).cgColor
-
         let pctVal = d.contextPct ?? 0
-        ctxField.stringValue = "Ctx \(fmtPct(d.contextPct, decimals: 1))"
-        if d.contextPct == nil {
-            ctxField.textColor = .secondaryLabelColor
-        } else if pctVal >= 85 {
+        ctxRing.fraction = CGFloat(pctVal / 100.0)
+        if pctVal >= 85 {
+            ctxRing.ringColor = .systemRed
             ctxField.textColor = .systemRed
         } else if pctVal >= 70 {
+            ctxRing.ringColor = .systemOrange
             ctxField.textColor = .systemOrange
         } else {
+            ctxRing.ringColor = .labelColor
             ctxField.textColor = .labelColor
         }
+        ctxField.stringValue = fmtPct(d.contextPct, decimals: 1)
 
         if let tps = d.tps {
             speedField.stringValue = String(format: "%.1f tok/s", tps)
-            speedField.textColor = .systemGreen
+            speedField.textColor = NSColor(calibratedRed: 0.16, green: 0.65, blue: 0.34, alpha: 1.0)
         } else {
             speedField.stringValue = "-- tok/s"
             speedField.textColor = .secondaryLabelColor
         }
 
-        let p5 = fmtPct(d.quota5hPct, decimals: 0)
-        let p7 = fmtPct(d.quota7dPct, decimals: 0)
-        quotaField.stringValue = "5H \(p5) · 7D \(p7)"
-        sessField.stringValue = "Sess \(fmtTokens(d.session?.totalTokens))"
+        let q5 = d.quota5hPct
+        quotaRing.fraction = CGFloat((q5 ?? 0) / 100.0)
+        if q5 == nil {
+            quotaRing.ringColor = .tertiaryLabelColor
+        } else if (q5 ?? 0) <= 15 {
+            quotaRing.ringColor = .systemRed
+        } else if (q5 ?? 0) <= 35 {
+            quotaRing.ringColor = .systemOrange
+        } else {
+            quotaRing.ringColor = NSColor(calibratedRed: 0.24, green: 0.65, blue: 0.30, alpha: 1.0)
+        }
+        quotaField.stringValue = "5H \(fmtPct(q5, decimals: 0))"
 
         if let btn = statusItem.button {
             btn.title = "AGY \(fmtPct(d.contextPct, decimals: 0))"

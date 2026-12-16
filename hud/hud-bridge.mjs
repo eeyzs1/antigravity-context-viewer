@@ -58,6 +58,20 @@ function pctFromBucket(bucket) {
   return null;
 }
 
+function formatResetShort(bucket) {
+  const atMs = Number(bucket?.resetAtMs || 0);
+  if (atMs > Date.now()) {
+    const diffMin = Math.max(1, Math.round((atMs - Date.now()) / 60000));
+    const d = Math.floor(diffMin / 1440);
+    const h = Math.floor((diffMin % 1440) / 60);
+    const m = diffMin % 60;
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+  return String(bucket?.countdownText || bucket?.resetTimeText || '');
+}
+
 function choosePrimaryPool(pools, modelLabel) {
   if (!Array.isArray(pools) || pools.length === 0) return null;
   const ml = String(modelLabel || '').toLowerCase();
@@ -138,16 +152,39 @@ async function main() {
         ? await host.invokeLocal('/scan', { id: convId, force }).catch(() => null)
         : null;
       const latest = scanRes?.data?.latest || {};
+      const dbContext = scanRes?.data?.dbContext || null;
 
       const sessArchive = archives.find((a) => a && a.cascadeId === convId) || archives[0] || null;
       const sessLog = recentLogs.find((r) => r && r.cascadeId === convId) || recentLogs[0] || null;
 
       const modelLabel = String(latest?.model || sessArchive?.modelLabel || sessLog?.modelLabel || '--');
-      const contextUsed = Number(latest?.used ?? latest?.input ?? 0);
-      const contextBudget = Number(latest?.budget ?? 0);
-      const contextPct = Number.isFinite(Number(latest?.percent))
-        ? Math.round(Number(latest.percent) * 10) / 10
-        : (contextBudget > 0 ? Math.round((contextUsed / contextBudget) * 1000) / 10 : null);
+      let contextUsed = Number(latest?.used ?? latest?.input ?? 0);
+      let contextBudget = Number(latest?.budget ?? 0);
+      let instructionsAndTools = 0;
+      let conversationTokens = contextUsed;
+
+      if (dbContext && Array.isArray(dbContext.groups) && dbContext.groups.length > 0 && Number(dbContext.usedTokens || 0) > 0) {
+        let instrSum = 0;
+        let chatSum = 0;
+        for (const g of dbContext.groups) {
+          const t = Math.max(0, Number(g?.tokens || 0));
+          if (String(g?.label || '') === 'Chat Messages') chatSum += t;
+          else instrSum += t;
+        }
+        instructionsAndTools = instrSum;
+        conversationTokens = chatSum;
+        if (Number(dbContext.usedTokens) >= contextUsed) {
+          contextUsed = Number(dbContext.usedTokens);
+        }
+        if (Number(dbContext.maxTokens || 0) > 0 && contextBudget <= 0) {
+          contextBudget = Number(dbContext.maxTokens);
+        }
+      }
+
+      const contextFree = Math.max(0, contextBudget > 0 ? contextBudget - contextUsed : 0);
+      const contextPct = contextBudget > 0
+        ? Math.round((contextUsed / contextBudget) * 1000) / 10
+        : (Number.isFinite(Number(latest?.percent)) ? Math.round(Number(latest.percent) * 10) / 10 : null);
 
       const speedObj = latest?.speed || {};
       const tpsRaw = speedObj.displayTps ?? speedObj.streamingTps ?? speedObj.tps ?? sessLog?.streamingTps ?? sessLog?.tps ?? null;
@@ -170,9 +207,9 @@ async function main() {
         return {
           title: String(p?.title || p?.poolKey || 'Quota'),
           w5hPct: pctFromBucket(w5),
-          w5hReset: String(w5?.countdownText || w5?.resetTimeText || ''),
+          w5hReset: formatResetShort(w5),
           w7dPct: pctFromBucket(w7),
-          w7dReset: String(w7?.countdownText || w7?.resetTimeText || '')
+          w7dReset: formatResetShort(w7)
         };
       });
 
@@ -192,15 +229,20 @@ async function main() {
         contextUsed,
         contextBudget,
         contextPct,
+        contextBreakdown: {
+          instructionsAndTools,
+          conversation: conversationTokens,
+          free: contextFree
+        },
         cacheHitPct,
         tps,
         ttftSec,
         speedPhase,
         quotaPoolTitle: String(primaryPool?.title || 'Quota'),
         quota5hPct: pctFromBucket(b5h),
-        quota5hReset: String(b5h?.countdownText || b5h?.resetTimeText || ''),
+        quota5hReset: formatResetShort(b5h),
         quota7dPct: pctFromBucket(b7d),
-        quota7dReset: String(b7d?.countdownText || b7d?.resetTimeText || ''),
+        quota7dReset: formatResetShort(b7d),
         pools,
         session: {
           totalTokens: Number(sessArchive?.totalTokens || 0),
