@@ -131,8 +131,9 @@ async function main() {
         cachedHistory = await host.invokeLocal('/token-history', { force }).catch(() => cachedHistory);
         lastHistoryAt = now;
       }
-      if (force || !cachedQuota || now - lastQuotaAt >= 15000) {
-        cachedQuota = await host.invokeLocal('/quota', { force }).catch(() => cachedQuota);
+      const quotaIntervalMs = traj.running ? 8000 : 15000;
+      if (force || !cachedQuota || now - lastQuotaAt >= quotaIntervalMs) {
+        cachedQuota = await host.invokeLocal('/quota', { force: true, manual: true }).catch(() => cachedQuota);
         lastQuotaAt = now;
       }
 

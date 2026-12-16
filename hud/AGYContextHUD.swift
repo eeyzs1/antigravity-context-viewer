@@ -406,8 +406,14 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let pctLbl = NSTextField(labelWithString: pct != nil ? "\(Int(pct!.rounded()))% left" : "--% left")
-        pctLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        pctLbl.textColor = .secondaryLabelColor
+        pctLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: (pct != nil && pct! <= 15) ? .semibold : .regular)
+        if let v = pct, v <= 15 {
+            pctLbl.textColor = .systemRed
+        } else if let v = pct, v <= 35 {
+            pctLbl.textColor = .systemOrange
+        } else {
+            pctLbl.textColor = .secondaryLabelColor
+        }
         pctLbl.alignment = .right
 
         let ring = RingProgressView()
@@ -417,6 +423,9 @@ final class HudAppDelegate: NSObject, NSApplicationDelegate {
         ring.lineWidth = 2.0
         ring.fraction = CGFloat((pct ?? 0) / 100.0)
         ring.ringColor = ringColorForRemaining(pct)
+        if let v = pct, v <= 0 {
+            ring.trackColor = NSColor.systemRed.withAlphaComponent(0.35)
+        }
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
