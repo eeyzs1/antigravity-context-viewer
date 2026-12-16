@@ -18,10 +18,17 @@
         </div>
       </div>
       <div class="ag-sc-header-actions">
+        <span id="ag-sc-mode-pill" class="ag-sc-pill">仅侧栏</span>
+        <button id="ag-sc-toggle-dual-btn" class="ag-sc-btn ag-sc-btn-ghost" type="button" title="切换主窗口底栏挂载">主窗口底栏</button>
         <span id="ag-sc-version-tag" class="ag-sc-pill">--</span>
         <button id="ag-sc-refresh-btn" class="ag-sc-btn ag-sc-btn-ghost" type="button" title="刷新数据">刷新</button>
       </div>
     </header>
+
+    <section id="ag-sc-cdp-banner" class="ag-sc-banner" hidden>
+      <span id="ag-sc-cdp-banner-text">主窗口注入需通过「Antigravity (Context Viewer).app」启动器开启调试端口后生效。</span>
+      <button id="ag-sc-relaunch-btn" class="ag-sc-btn ag-sc-btn-primary" type="button">重启客户端生效</button>
+    </section>
 
     <div id="ag-sc-toast" class="ag-sc-toast" hidden></div>
 

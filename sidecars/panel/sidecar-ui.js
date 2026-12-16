@@ -2,6 +2,10 @@
   'use strict';
 
   const els = {
+    modePill: document.getElementById('ag-sc-mode-pill'),
+    toggleDualBtn: document.getElementById('ag-sc-toggle-dual-btn'),
+    cdpBanner: document.getElementById('ag-sc-cdp-banner'),
+    relaunchBtn: document.getElementById('ag-sc-relaunch-btn'),
     versionTag: document.getElementById('ag-sc-version-tag'),
     refreshBtn: document.getElementById('ag-sc-refresh-btn'),
     toast: document.getElementById('ag-sc-toast'),
@@ -438,6 +442,26 @@
     }
   }
 
+  function renderBridgeControls(snap) {
+    const bridge = snap?.nativeBridgeState || {};
+    const isDual = bridge.mountMode === 'dual';
+    const cdpOk = Boolean(bridge.cdpConnected);
+    const winCnt = Number(bridge.injectedWindowCount || 0);
+
+    if (els.modePill) {
+      els.modePill.className = `ag-sc-pill ${isDual ? (cdpOk ? 'ok' : 'warn') : ''}`;
+      els.modePill.textContent = isDual
+        ? (cdpOk ? `主窗口已挂载 · ${winCnt}` : '主窗口待重启')
+        : '仅侧栏';
+    }
+    if (els.toggleDualBtn) {
+      els.toggleDualBtn.textContent = isDual ? '切回仅侧栏' : '开启主窗口底栏';
+    }
+    if (els.cdpBanner) {
+      els.cdpBanner.hidden = !(isDual && !cdpOk);
+    }
+  }
+
   async function refreshSnapshot(force = false) {
     try {
       const snap = await apiPost('/api/snapshot', {
@@ -451,6 +475,7 @@
       }
       latestSnapshot = snap;
       els.versionTag.textContent = `v${snap.version || '--'}`;
+      renderBridgeControls(snap);
       renderKpis(snap.usageAnalytics?.summary);
       renderSessionDetail(snap);
       renderQuota(snap.quota);
@@ -460,6 +485,29 @@
       showToast(`请求失败: ${err?.message || err}`);
     }
   }
+
+  els.toggleDualBtn.onclick = async () => {
+    els.toggleDualBtn.disabled = true;
+    try {
+      const curDual = latestSnapshot?.nativeBridgeState?.mountMode === 'dual';
+      const nextMode = curDual ? 'sidecar-only' : 'dual';
+      const res = await apiPost('/api/mount-mode', { mode: nextMode });
+      showToast(res?.ok ? (nextMode === 'dual' ? '已开启主窗口底栏挂载' : '已切回仅侧栏模式') : `切换失败: ${res?.error || '未知错误'}`);
+      await refreshSnapshot(true);
+    } finally {
+      els.toggleDualBtn.disabled = false;
+    }
+  };
+
+  els.relaunchBtn.onclick = async () => {
+    els.relaunchBtn.disabled = true;
+    try {
+      const res = await apiPost('/api/relaunch', { cdpEnabled: true });
+      showToast(res?.ok ? '正在通过调试启动器重启 Antigravity…' : `重启失败: ${res?.error || '未知错误'}`);
+    } finally {
+      els.relaunchBtn.disabled = false;
+    }
+  };
 
   els.refreshBtn.onclick = async () => {
     els.refreshBtn.disabled = true;

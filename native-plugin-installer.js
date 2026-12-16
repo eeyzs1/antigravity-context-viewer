@@ -17,6 +17,7 @@ const { inspectDiskModules, PROJECT_VERSION } = require('./modules-config');
 const { disableAutostart, getAutostartStatus } = require('./autostart');
 const { restore, tryHotDispose } = require('./restore');
 const { configureDesktopLaunchEntries, resolveEffectiveProxyLaunchSpec } = require('./launcher-config');
+const { savePluginSettings } = require('./meter-collector');
 
 const PLUGIN_FOLDER_NAME = 'context-viewer';
 const LEGACY_PLUGIN_FOLDER_NAME = 'context-meter';
@@ -564,6 +565,19 @@ async function installNativePlugin(options = {}) {
       legacyAsarPatched: migSnap.legacyAsarPatched,
       asarPath: migSnap.asarPath
     };
+  }
+
+  // 显式传入 mountMode 时持久保存挂载模式（写入 agDir 下的 custom_plan_v1.json，dual 同步开启底栏状态条）
+  if (options.mountMode === 'dual' || options.mountMode === 'sidecar-only') {
+    try {
+      const agDir = options.agDir
+        ? path.resolve(String(options.agDir))
+        : (process.env.AG_DIR ? path.resolve(String(process.env.AG_DIR)) : path.join(homeDir, '.gemini', 'antigravity'));
+      savePluginSettings({
+        nativeMountMode: options.mountMode,
+        ...(options.mountMode === 'dual' ? { showComposerQuotaSummary: true } : {})
+      }, { agDir });
+    } catch { }
   }
 
   // 仅完整模式（dual）补齐快捷方式调试端口与代理启动参数；sidecar-only 不创建/改写启动器

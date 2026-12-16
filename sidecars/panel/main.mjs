@@ -238,7 +238,12 @@ export async function bootNativeSidecarRuntime(options = {}) {
   const setNativeMountMode = async (nextMode) => {
     const norm = String(nextMode || '').trim().toLowerCase() === 'sidecar-only' ? 'sidecar-only' : 'dual';
     runtimeState.mountMode = norm;
-    try { savePluginSettings({ nativeMountMode: norm }); } catch { }
+    try {
+      savePluginSettings({
+        nativeMountMode: norm,
+        ...(norm === 'dual' ? { showComposerQuotaSummary: true } : {})
+      });
+    } catch { }
     const launcherRes = await syncLauncherConfig({ cdpEnabled: norm === 'dual' });
     if (!isTestMode) {
       if (norm === 'sidecar-only') {
